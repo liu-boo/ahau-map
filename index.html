@@ -4869,34 +4869,8 @@ const Ahau3D = (function () {
       cv.addEventListener('wheel', stopSideScroll, { passive: false })
       cv.addEventListener('dblclick', (e) => e.preventDefault())
 
-      // ---- 长按右键期间「掐断一切默认行为」----
-      // contextmenu 是松手时才发的，长按过程中浏览器已经开始识别手势了，
-      // 所以在 pointerdown(button=2) 时就进入「静默模式」，把这段时间内的
-      // 菜单、滚轮、拖拽、选中全部拦掉，松开右键或窗口失焦时解除。
-      let rightHeld = false
-      let lastGesture = 0
-      const markGesture = () => { lastGesture = Date.now() }
-      const muteWhileHeld = (e) => {
-        if (!rightHeld) return
-        if (e.cancelable) e.preventDefault()
-        e.stopPropagation()
-      }
-      stage.addEventListener('pointerdown', (e) => {
-        if (e.button === 2) { rightHeld = true; markGesture() }
-        if (e.button !== 2) markGesture()
-        if (e.button === 2) e.preventDefault()
-      }, true)
-      for (const type of ['contextmenu', 'wheel', 'auxclick', 'selectstart', 'dragstart', 'pointermove']) {
-        stage.addEventListener(type, muteWhileHeld, { capture: true, passive: false })
-      }
-      const release = (e) => { if (!e || e.button === 2) rightHeld = false }
-      window.addEventListener('pointerup', release, true)
-      window.addEventListener('mouseup', release, true)
-      window.addEventListener('blur', () => { rightHeld = false })
-      // 触屏长按：MapLibre 已设 touch-action:none，这里再兜一层
-      stage.addEventListener('touchstart', () => markGesture(), { passive: true })
-      stage.addEventListener('wheel', markGesture, { passive: true })
-
+      // 保留原生按下和移动事件，MapLibre 依赖它们开始和持续旋转。
+      // 菜单和侧键已在画布上单独处理。
       api._gestureGuards = { cv, stage }
 
       map.on('error', (e) => { if (opts.onError) opts.onError(e && e.error ? e.error.message : String(e)) })
