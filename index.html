@@ -6372,7 +6372,10 @@ function geoMessage(msg) {
 function stopGPS() {
   gpsCenter.classList.remove('tracking')
   window.nav75?.stopped()
-  if (watch !== null) navigator.geolocation.clearWatch(watch)
+  if (watch !== null) {
+    clearTimeout(watch.timer)
+    if (watch.id !== null) navigator.geolocation.clearWatch(watch.id)
+  }
   watch = null
   locating = false
   latest = null
@@ -6393,8 +6396,50 @@ function locate() {
   locating = true
   updateLocateLabel()
   geoMessage('正在请求浏览器定位权限…')
-  const watchId = watch = navigator.geolocation.watchPosition(({ coords }) => {
-    if (watch !== watchId) return
+  const session = watch = {id:null, timer:null}
+  let failures = 0
+  function retry(reason) {
+    if (session.id !== null) navigator.geolocation.clearWatch(session.id)
+    session.request = null
+    session.id = null
+    latest = null
+    gpsLayer.clearLayers()
+    gpsCenter.classList.remove('tracking')
+    if (++failures > 2) {
+      gpsFailure(reason + '。已重试两次。请检查手机定位、浏览器的精确位置权限和本站位置权限，再点导航。')
+      return
+    }
+    const message = reason + '，正在重试（' + failures + '/2）'
+    geoMessage(message)
+    window.nav75?.waitingForFix(message)
+    session.timer = setTimeout(requestFix, failures * 1500)
+  }
+  function requestFix() {
+    if (watch !== session) return
+    const precise = failures !== 1
+    try {
+      const request = session.request = {}
+      session.id = navigator.geolocation.watchPosition(({coords}) => {
+        if (watch !== session || request !== session.request) return
+        if (!precise && (!(coords.accuracy <= 40) || !BOUNDS.contains([coords.latitude,coords.longitude]))) {
+          retry('普通定位偏差较大，切回高精度定位')
+          return
+        }
+        failures = 0
+        showPosition(coords)
+      }, err => {
+        if (watch !== session || request !== session.request) return
+        if (err.code === 1) {
+          gpsFailure('定位权限被拒绝，请允许浏览器和本站访问位置后重试。')
+          return
+        }
+        retry(err.code === 3 ? '定位请求超时' : '设备暂时无法提供位置')
+      }, {enableHighAccuracy:precise, maximumAge:5000, timeout:precise ? 18000 : 10000})
+    } catch (error) {
+      gpsFailure('浏览器无法启动定位，请检查位置权限后重试。')
+    }
+  }
+  function showPosition(coords) {
     gpsCenter.classList.add('tracking')
     const pos = [coords.latitude, coords.longitude]
     gpsLayer.clearLayers()
@@ -6412,10 +6457,8 @@ function locate() {
     sync3D()
     first = false
     
-  }, (err) => {
-    if (watch !== watchId) return
-    gpsFailure(err.code === 1 ? '定位权限被拒绝，请在浏览器的网站设置中允许位置访问后重试。' : '暂时无法定位，请检查系统定位开关，或到室外重试。')
-  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 })
+  }
+  requestFix()
 }
 $('locate').onclick = () => { if (watch !== null) stopGPS(); else locate() }
 $('useGPS').onclick = () => {
@@ -6797,7 +6840,13 @@ $('voice75').onclick=()=>{
  voice=!voice;spoken='';$('voice75').textContent=voice?'关闭语音':'开启语音'
  if(voice)speak($('turn75').textContent,'enabled');else speechSynthesis.cancel()
 }
-window.nav75={start:startNavigation,clear,stopped,tick,speed(){if(origin){analyze();return true}return active}}
+function waitingForFix(message){
+ if(!active)return
+ clearTimeout(permissionTimer)
+ $('turn75').textContent=message
+ $('remain75').textContent='已保留终点「'+target.name+'」，等待设备位置恢复。'
+}
+window.nav75={waitingForFix,start:startNavigation,clear,stopped,tick,speed(){if(origin){analyze();return true}return active}}
 })()
 
 </script></body></html>
