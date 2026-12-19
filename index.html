@@ -4327,6 +4327,7 @@ const Ahau3D = (function () {
   let labelEls = new Map()
   let labelSig = ''
   let api = {}
+  const endpointMarkers = []
   let popup = null
   let selectedBuilding = null
   let shadowsOn = true
@@ -5043,7 +5044,7 @@ const Ahau3D = (function () {
       if (!b) return
       const act = b.getAttribute('data-bc')
       if (api.onBuilding) api.onBuilding(props, act)
-      if (act !== 'card') popup.remove()
+      if (act !== 'card') popup?.remove()
     })
     if (api.onBuilding) api.onBuilding(props, 'select')
   }
@@ -5329,7 +5330,36 @@ const Ahau3D = (function () {
       map.easeTo({ pitch: flat ? 0 : 55, bearing: flat ? 0 : -18, duration: 550 })
       return flat
     },
-    clearBuilding() { clearHighlight(); if (popup) { popup.remove(); popup = null } },
+    showChoice(p, el) {
+      popup?.remove()
+      popup = new maplibregl.Popup({className:'ahau-popup', offset:10})
+        .setLngLat([p.lng,p.lat]).setDOMContent(el).addTo(map)
+    },
+    fitWalk(points) {
+      if (!ready || !points.length) return
+      const bounds = new maplibregl.LngLatBounds()
+      for (const [lat,lng] of points) bounds.extend([lng,lat])
+      map.fitBounds(bounds,{padding:Math.min(55,map.getContainer().clientHeight/5),maxZoom:18,bearing:map.getBearing(),pitch:map.getPitch(),duration:0})
+    },
+    setWalkOverlay(points, spans) {
+      if (!ready) return
+      for (const marker of endpointMarkers) marker.remove()
+      endpointMarkers.length=0
+      for (const [i,p] of points.entries()) {
+        if (!p) continue
+        const el=document.createElement('div')
+        el.textContent=i?'终':'起'
+        el.style.cssText='pointer-events:none;z-index:5;border:2px solid white;border-radius:50%;width:27px;height:27px;text-align:center;line-height:23px;font-weight:bold;color:white;box-shadow:0 2px 6px #0004;background:'+(i?'#bb4520':'#11664f')
+        endpointMarkers.push(new maplibregl.Marker({element:el}).setLngLat([p.lng,p.lat]).addTo(map))
+      }
+      if(!map.getSource('walk-range')){
+        if(!spans.length)return
+        map.addSource('walk-range',{type:'geojson',data:FC([])})
+        map.addLayer({id:'walk-range',source:'walk-range',type:'line',paint:{'line-width':5,'line-color':['get','color']}})
+      }
+      setData('walk-range',FC(spans.map(([path,color])=>({type:'Feature',properties:{color},geometry:{type:'LineString',coordinates:path.map(([lat,lng])=>[lng,lat])}}))))
+    },
+    clearBuilding() { this.markBuildingLabel(null); clearHighlight(); if (popup) { popup.remove(); popup = null } },
     // 高亮某个建筑名称标签（点击标签后标记为选中态）
     markBuildingLabel(i) {
       for (const it of bLabels) it.el.classList.toggle('active', it.i === i)
@@ -5413,7 +5443,7 @@ const Ahau3D = (function () {
         if (!b) return
         const act = b.getAttribute('data-bc')
         if (api.onBuilding) api.onBuilding(f.properties, act)
-        if (act !== 'card') popup.remove()
+        if (act !== 'card') popup?.remove()
       })
     },
     diag() {
@@ -5833,14 +5863,13 @@ function choose(p, focus) {
       if(selected===p)$('src').textContent=location.protocol==='file:'?'已复制本机链接，网站上线后可跨设备分享。':'地点链接已复制，可发给同学。'
     }catch{prompt('复制地点链接',url.href)}
   })
-  if((p.northView||p.west||p.shop||p.video||p.autumn)&&!$('dim3d').disabled)btn('actions',p.eastView?'西侧楼梯':'三维查看',()=>{
-    setDim('3d')
-    if(dim==='3d'&&p.northView)return Ahau3D.enter(p.northView)
+  if(dim==='3d'&&(p.northView||p.west||p.shop||p.video||p.autumn)&&!$('dim3d').disabled)btn('actions',p.eastView?'西侧楼梯':'三维查看',()=>{
+    if(p.northView)return Ahau3D.enter(p.northView)
     if(dim==='3d'&&p.west)return Ahau3D.enter(westView(p))
     if(dim==='3d')Ahau3D.enter({center:p.shop?data.shopRow.center:p.name==='工学院'?[31.86107,117.25393]:ll(p),zoom:p.name==='黑天鹅湖'?19.3:p.shop?20.15:p.racket?18.7:p.number===2?18.55:p.number?17.25:['工学院','中西部综合楼','南元路','中兴路'].includes(p.name)?17.6:18.25,pitch:p.shop?60:50,bearing:p.shop?-78:({'第一运动场':70,'勤学楼（八教）':160,'博学楼（九教）':168,'工学院':-82,'中西部综合楼':-67,'图书馆':72,'第二运动场':-18}[p.name]??-18)})
   })
-  if(p.stairView&&!$('dim3d').disabled)btn('actions','餐厅侧梯',()=>{setDim('3d');if(dim==='3d')Ahau3D.enter(p.stairView)})
-  if(p.eastView&&!$('dim3d').disabled)btn('actions','东侧楼梯',()=>{setDim('3d');if(dim==='3d')Ahau3D.enter(p.eastView)})
+  if(dim==='3d'&&p.stairView&&!$('dim3d').disabled)btn('actions','餐厅侧梯',()=>{Ahau3D.enter(p.stairView)})
+  if(dim==='3d'&&p.eastView&&!$('dim3d').disabled)btn('actions','东侧楼梯',()=>{Ahau3D.enter(p.eastView)})
   btn('actions', '取消选择', clearSelection)
   render()
   if (focus) {
@@ -5998,7 +6027,8 @@ function options() {
 
 function switchTo(next) {
   useCurrent = false
-  if(next!=='browse')setDim('2d')
+  choiceOpen = false
+  hideBuildCard()
   window.nav75?.clear()
   map.closePopup()
   mode = next
@@ -6055,7 +6085,7 @@ function resetRoute(message) {
 }
 
 function plan() {
-  setDim('2d')
+  choiceOpen = false
   window.nav75?.clear()
   map.closePopup()
   hideBuildCard()
@@ -6085,6 +6115,7 @@ function paintRoute(fit=true) {
     const routeAtFit=lastRoute
     const fitRoute=()=>{if(lastRoute!==routeAtFit||mode!=='walk'||!$('range75').hidden||!$('guide75').hidden)return
       map.invalidateSize({pan:false})
+      if(dim==='3d')return Ahau3D.fitWalk(p)
       map.fitBounds(p,{paddingTopLeft:[57,85],paddingBottomRight:[76,82],maxZoom:18,animate:false})
     }
     if(innerWidth<=820)requestAnimationFrame(fitRoute);else fitRoute()
@@ -6126,14 +6157,18 @@ function paintRoute(fit=true) {
     li.append(num)
     $('steps').append(li)
   }
+  sync3D()
   
 }
 
 function pick(id) {
   useCurrent = false
-  setDim('2d')
+  choiceOpen = false
+  hideBuildCard()
+  map.closePopup()
   window.nav75?.clear()
   pending = id
+  sync3D()
   routes.clearLayers()
   drawPins()
   $('map').style.cursor = 'crosshair'
@@ -6178,7 +6213,7 @@ $('swap').onclick = () => {
   $('from').value = b; $('to').value = a
   const p = ends.from; ends.from = ends.to; ends.to = p
   if (ends.from && ends.to) plan()
-  else { $('tip').textContent = '已交换，请补全起点和终点后点「规划步行路线」。' }
+  else { sync3D(); $('tip').textContent = '已交换，请补全起点和终点后点「规划步行路线」。' }
 }
 for (const id of ['from', 'to']) {
   $(id).onfocus = () => $(id).select()
@@ -6189,6 +6224,7 @@ for (const id of ['from', 'to']) {
 function assign(id, p) {
   if (p.temp) p = { ...p, name: id === 'from' ? '地图起点' : '地图终点' }
   setEnd(id, p)
+  if(dim==='3d')navNotice((id==='from'?'起点':'终点')+'已设为「'+p.name+'」')
   pending = ''
   $('cancelPick').hidden = true
   plan()
@@ -6200,8 +6236,19 @@ function westView(p){
  const [e,n]=lane?[249,-203]:rear?[217,-231]:[280,-231]
  return {center:[31.865717+n/110950,117.251105+e/94550],zoom:lane?21:20.5,bearing:lane?-91:rear?90:-81,pitch:lane?58:rear?39:61}
 }
+let choiceOpen = false
+function emptyChoice(p) {
+  if (mode !== 'measure' && !pending && (choiceOpen || currentBuilding || (mode==='browse' && selected))) {
+    choiceOpen=false
+    map.closePopup()
+    if (mode==='browse') clearSelection()
+    else hideBuildCard()
+    return
+  }
+  mapChoice(p)
+}
 function mapChoice(p) {
-  if(mode==='walk')setDim('2d')
+  if (mode==='walk' && !$('guide75').hidden) return
   if (mode === 'measure') { samples.push(ll(p)); measure(); return }
   if (mode === 'walk') {
     if (pending) return assign(pending, p)
@@ -6215,6 +6262,9 @@ function mapChoice(p) {
       el.append(b)
     }
     el.querySelectorAll('button').forEach((b) => { b.style.marginRight = '5px'; b.style.fontSize = '12.5px' })
+    choiceOpen = true
+    hideBuildCard()
+    if(dim==='3d') return Ahau3D.showChoice(p,el)
     L.popup({ className: 'ahau-popup' }).setLatLng(ll(p)).setContent(el).openOn(map)
     return
   }
@@ -6230,6 +6280,7 @@ map.on('click', (e) => {
     const b = buildingAt(e.latlng)
     if (['westShops','west','xinYuan'].includes(b?.mesh)){mapChoice(data.pts.find(p=>p.name===(b.mesh==='xinYuan'?'欣苑食堂':b.name)));return}
     if (b && b.name) {
+      choiceOpen = true
       // 有名字的建筑：弹窗里同时提供路线与坐标入口
       const el = document.createElement('div')
       el.className = 'pp'
@@ -6245,7 +6296,7 @@ map.on('click', (e) => {
       return
     }
   }
-  mapChoice({ name: '选中位置', ...e.latlng, temp: true, source: '地图点选 · 非 GPS 实测' }, false)
+  emptyChoice({ name: '选中位置', ...e.latlng, temp: true, source: '地图点选 · 非 GPS 实测' })
 })
 map.on('zoomend', drawPins)
 
@@ -6472,10 +6523,16 @@ window.addEventListener('pagehide', stopGPS)
 function onBuildingFrom3D(props, act) {
   const b = buildings.find((x) => x.featureIndex === props.i)
   if (!b) return
-  if (act === 'select' || act === 'card') showBuildCard(b, { sync3d: false })
   const fakePlace = ['westShops','west','xinYuan'].includes(b.mesh)?data.pts.find(p=>p.name===(b.mesh==='xinYuan'?'欣苑食堂':b.name)):{
     name: b.name || '未命名建筑', cat: '自定义', lat: b.center[0], lng: b.center[1],
     source: '建筑轮廓中心 · OSM', estimated: false,
+  }
+  if (act === 'select' || act === 'card') {
+    if (pending || mode==='measure') {
+      hideBuildCard()
+      return mapChoice(fakePlace)
+    }
+    showBuildCard(b, { sync3d: false })
   }
   if (act === 'from') assign('from', fakePlace)
   if (act === 'to') assign('to', fakePlace)
@@ -6492,6 +6549,7 @@ function ensure3D() {
     onBuildingLabel: (props) => {
       const b = buildings.find((x) => x.featureIndex === props.i)
       if (!b) return
+      if(pending || mode==='measure')return onBuildingFrom3D(props,'select')
       showBuildCard(b, { sync3d: false })
       if (Ahau3D.markBuildingLabel) Ahau3D.markBuildingLabel(b.featureIndex)
       setStatus('已选中「' + (b.name || '未命名建筑') + '」· 点「去这里 · 规划路线」即可规划过去的路线。')
@@ -6500,7 +6558,7 @@ function ensure3D() {
       const p = allPlaces().find((x) => x.name === props.name)
       if (p) mapChoice(p)
     },
-    onEmpty: (latlng) => mapChoice({ name: '选中位置', ...latlng, temp: true, source: '三维点选 · 非 GPS 实测' }, false),
+    onEmpty: (latlng) => emptyChoice({ name: '选中位置', ...latlng, temp: true, source: '三维点选 · 非 GPS 实测' }),
     onReady: () => {
       build3dReady = true
       if(dim!=='3d')return
@@ -6521,8 +6579,9 @@ function ensure3D() {
 
 function setDim(next) {
   if (next === dim) return
-  if(next==='3d'&&!$('guide75').hidden)return
-  if(next==='3d') window.nav75?.clear()
+  choiceOpen=false
+  map.closePopup()
+  hideBuildCard()
   if (next === '3d') {
     // 先把容器显示出来，MapLibre 初始化时才量得到宽高
     document.body.classList.add('mode3d')
@@ -6559,6 +6618,7 @@ function setDim(next) {
     setStatus('二维校园图 · 点击建筑查看高度与占地信息。')
     drawPins()
   }
+  if(mode==='browse' && selected)choose(selected,false)
 }
 $('nightView').onclick=()=>{
  const night=Ahau3D.getTimeOfDay()!=='night'
@@ -6580,7 +6640,10 @@ function sync3D() {
     estimated: !!p.estimated, selected: p === selected,
   }))
   Ahau3D.setPlaces(list)
-  Ahau3D.setRoute(mode==='walk'&&lastRoute ? { path: [ll(lastRoute.a), ...lastRoute.r.path, ll(lastRoute.b)] } : null)
+  const walking=mode==='walk'
+  const range=walking && window.nav75?.range()
+  Ahau3D.setWalkOverlay(range?[range.origin]:walking?[ends.from,ends.to]:[],range?range.spans:[])
+  Ahau3D.setRoute(walking&&!range&&!pending&&lastRoute ? { path: [ll(lastRoute.a), ...lastRoute.r.path, ll(lastRoute.b)] } : null)
   Ahau3D.setMeasure(mode==='measure'?samples:[])
   Ahau3D.setGps(latest)
 }
@@ -6660,9 +6723,10 @@ function mobile(v){
  if(innerWidth<=820)document.querySelector('main').style.setProperty('--sheet',v+'%')
  document.querySelector('aside').scrollTop=0
 }
+let spans=[]
 function clearRange(){
  if(!origin)return
- origin=null;layer.clearLayers();$('range75').hidden=true
+ origin=null;spans=[];layer.clearLayers();$('range75').hidden=true;sync3D()
  $('summary').hidden=$('steps').hidden=false
  $('actions75').hidden=!lastRoute
  if(lastRoute&&mode==='walk')paintRoute(false)
@@ -6678,7 +6742,7 @@ function stopped(){
  if(!active)return
  connected=false;active=waiting=false;miss=0;spoken='';lastFix=null
  if(voice)window.speechSynthesis?.cancel()
- $('dim3d').disabled=Ahau3D.isFailed();$('dim3d').title=''
+ sync3D()
  $('guide75').hidden=true;$('actions75').hidden=!lastRoute
  $('walk').classList.remove('guiding75')
 }
@@ -6699,6 +6763,9 @@ function analyze(fit=true){
    lines[k].push([p,q]);bounds.extend(p);bounds.extend(q)
   }
  }
+ spans=lines.flatMap((group,i)=>group.map(path=>[path,colors[i]]))
+ spans.push([[ll(origin),result.hit.pos],'#42495d'])
+ sync3D()
  for(const w of [16,6,4])for(let i=2;i>=0;i--)if(lines[i].length)L.polyline(lines[i],{weight:w,color:w===6?'white':colors[i],opacity:w===16?.21:.97,interactive:false}).addTo(layer)
  L.polyline([ll(origin),result.hit.pos],{dashArray:'4 5',color:'#42495d',weight:3}).addTo(layer)
  L.circleMarker(ll(origin),{radius:8,color:'white',fillColor:'#173954',fillOpacity:1}).addTo(layer).bindTooltip('起点',{permanent:true,direction:'top'})
@@ -6721,10 +6788,10 @@ function analyze(fit=true){
   b.append(t,m);b.onclick=()=>{setEnd('to',p);plan()};$('places75').append(b)
  }
  if(!$('places75').childElementCount)$('places75').textContent='这个时间内没有其他已收录地点。'
- if(fit)requestAnimationFrame(()=>{if(origin){map.invalidateSize({pan:false});map.fitBounds(bounds,{paddingTopLeft:[34,76],paddingBottomRight:[34,62],maxZoom:18,animate:false})}})
+ if(fit)requestAnimationFrame(()=>{if(origin){if(dim==='3d')return Ahau3D.fitWalk([ll(origin),...spans.flatMap(s=>s[0])]);map.invalidateSize({pan:false});map.fitBounds(bounds,{paddingTopLeft:[34,76],paddingBottomRight:[34,62],maxZoom:18,animate:false})}})
 }
 $('iso75').onclick=()=>{
- stop();setDim('2d')
+ stop()
  const p=edge(findPlace('from'))
  if(!p){$('tip').textContent='请先选起点，例如图书馆。无需填写终点。';$('from').focus();return}
  pending='';$('cancelPick').hidden=true;pins.clearLayers();routes.clearLayers()
@@ -6793,7 +6860,9 @@ function tick(p){
  title.textContent=hint+instruction
  info.textContent='前往'+target.name+' · 剩余约 '+fmt(rest)+' · '+Math.max(1,Math.ceil(rest/pace()))+' 分钟'
  speak(hint+instruction,instruction===turn?key:instruction)
- gpsLayer.eachLayer(l=>l.bringToFront?.());map.setView(ll(p),18,{animate:false})
+ gpsLayer.eachLayer(l=>l.bringToFront?.())
+ if(dim==='3d'){Ahau3D.setGps(p);Ahau3D.enter({center:ll(p),zoom:17})}
+ else map.setView(ll(p),18,{animate:false})
  return true
 }
 $('live75').onclick=()=>{if(lastRoute)startNavigation(lastRoute.b)}
@@ -6811,14 +6880,13 @@ function startNavigation(destination){
  if(mode!=='walk')switchTo('walk')
  hideBuildCard();map.closePopup();clearRange()
  if(pending)cancelPick()
- setDim('2d')
  if(destination.west==='back'){navNotice('西苑后门不通，请选择西苑正门。');return}
  target=edge(destination)
  if(lastRoute && (lastRoute.b.name!==target.name || distance(ll(lastRoute.b),ll(target))>1))resetRoute('')
  setEnd('to',target)
  active=waiting=true;useCurrent=false
  if($('navNotice'))$('navNotice').hidden=true
- $('dim3d').disabled=true;$('dim3d').title='结束导航后可查看三维地图'
+ sync3D()
  $('guide75').hidden=false;$('actions75').hidden=true;$('walk').classList.add('guiding75')
  $('turn75').textContent='正在获取当前位置…';$('remain75').textContent='将从设备实际位置重新规划到'+target.name+'的路线。'
  mobile(46)
@@ -6846,7 +6914,7 @@ function waitingForFix(message){
  $('turn75').textContent=message
  $('remain75').textContent='已保留终点「'+target.name+'」，等待设备位置恢复。'
 }
-window.nav75={waitingForFix,start:startNavigation,clear,stopped,tick,speed(){if(origin){analyze();return true}return active}}
+window.nav75={range:()=>origin&&{origin,spans},waitingForFix,start:startNavigation,clear,stopped,tick,speed(){if(origin){analyze();return true}return active}}
 })()
 
 </script></body></html>
