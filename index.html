@@ -811,6 +811,12 @@ aside::-webkit-scrollbar-thumb { background: #d5e3da; border-radius: 4px; }
 
 /* ---------- 步行路线 ---------- */
 #walk { display: flex; flex-direction: column; gap: 0; }
+
+#inputs label:first-of-type{grid-area:1/1;padding-right:90px;min-width:0}
+#inputs #useGPS{grid-area:1/1;justify-self:end;align-self:center;z-index:1;margin-right:4px;padding:5px 8px;border:0;background:#e2f3eb;color:#08674e;font-size:13px;font-weight:600}
+#gpsCenter{display:grid;place-items:center;width:42px;height:42px;padding:0;background:white;border-radius:12px;color:#185c95;box-shadow:0 2px 10px #153c5226}
+#gpsCenter.tracking{background:#e4f2ff;border-color:#3479de}
+#gpsCenter svg{width:24px;height:24px}
 #inputs { display: grid; grid-template-columns: 1fr 42px; align-items: center; gap: 8px; }
 #inputs label {
   display: flex; align-items: center; gap: 8px;
@@ -1257,7 +1263,8 @@ footer a { color: var(--green-700); }
 
     <section id="walk" role="tabpanel">
       <div id="inputs">
-        <label>起<input id="from" placeholder="输入或点选起点" aria-label="起点" list="places" autocomplete="off"></label>
+        <label>起<input id="from" placeholder="输入起点" aria-label="起点" list="places" autocomplete="off"></label>
+        <button id="useGPS" type="button" aria-label="用我的位置作为起点">我的位置</button>
         <button id="swap" type="button" aria-label="交换起终点" title="交换起终点">⇅</button>
         <label>终<input id="to" placeholder="输入或点选终点" aria-label="终点" list="places" autocomplete="off"></label>
       </div>
@@ -1273,7 +1280,6 @@ footer a { color: var(--green-700); }
       <div id="quick">
         <button id="pickA" type="button">图选起点</button>
         <button id="pickB" type="button">图选终点</button>
-        <button id="useGPS" type="button">当前位置出发</button>
         <button id="cancelPick" class="cancel" type="button" hidden>取消选点</button>
       </div>
       <small id="tip">输入楼号或简称，例如“八教”。</small>
@@ -5678,6 +5684,7 @@ function options() {
 }
 
 function switchTo(next) {
+  useCurrent = false
   if(next!=='browse')setDim('2d')
   window.nav75?.clear()
   map.closePopup()
@@ -5710,7 +5717,7 @@ $('walkTab').onclick = () => switchTo('walk')
 $('browseTab').onclick = () => switchTo('browse')
 $('measureTab').onclick = () => switchTo('measure')
 
-function setEnd(id, p) { ends[id] = p; $(id).value = p.name }
+function setEnd(id, p) { if (id === 'from') useCurrent = false; ends[id] = p; $(id).value = p.name }
 
 function findPlace(id) {
   const name = $(id).value.trim().normalize('NFKC')
@@ -5745,7 +5752,7 @@ function plan() {
   pins.clearLayers()
   const edge=p=>p?.access?{...p,lat:p.access[0],lng:p.access[1]}:p;const a = edge(findPlace('from'))
   const b = edge(findPlace('to'))
-  if (!a || !b) return resetRoute(!a&&$('from').value.trim()?'请从列表选一个明确的起点。':!a?'请输入起点，或点击「当前位置出发」。':$('to').value.trim()?'请从列表选一个明确的终点。':'请输入终点，或点击「图选终点」。')
+  if (!a || !b) return resetRoute(!a&&$('from').value.trim()?'请从列表选一个明确的起点。':!a?'请输入起点，或点击起点旁的「我的位置」。':$('to').value.trim()?'请从列表选一个明确的终点。':'请输入终点，或点击「图选终点」。')
   if (distance(ll(a), ll(b)) < 1) return resetRoute('起点和终点相同，请换一个地点。')
   if(a.west==='back'||b.west==='back')return resetRoute('西苑后门不通北侧小路。后门外路线待核实，前往餐厅可选择西苑正门。')
   const r = solve(a, b)
@@ -5810,6 +5817,7 @@ function paintRoute(fit=true) {
 }
 
 function pick(id) {
+  useCurrent = false
   setDim('2d')
   window.nav75?.clear()
   pending = id
@@ -5852,6 +5860,7 @@ $('speed').onchange = () => { if(window.nav75?.speed())return; if (lastRoute) pa
 $('pickA').onclick = () => pick('from')
 $('pickB').onclick = () => pick('to')
 $('swap').onclick = () => {
+  useCurrent = false
   const a = $('from').value, b = $('to').value
   $('from').value = b; $('to').value = a
   const p = ends.from; ends.from = ends.to; ends.to = p
@@ -5860,7 +5869,7 @@ $('swap').onclick = () => {
 }
 for (const id of ['from', 'to']) {
   $(id).onfocus = () => $(id).select()
-  $(id).oninput = () => { ends[id] = null; resetRoute('选择地点后点击规划步行路线。') }
+  $(id).oninput = () => { if (id === 'from') useCurrent = false; ends[id] = null; resetRoute('选择地点后点击规划步行路线。') }
   $(id).onkeydown = (e) => { if (e.key === 'Enter') plan() }
 }
 
@@ -5994,11 +6003,41 @@ $('undo').onclick = () => { samples.pop(); measure() }
 $('wipe').onclick = () => { samples.length = 0; measure() }
 
 // ------------------------------------------------------- 8. GPS 定位
+const gpsCenter = document.createElement('button')
+gpsCenter.id = 'gpsCenter'
+gpsCenter.type = 'button'
+gpsCenter.title = '定位并回到我的位置'
+gpsCenter.setAttribute('aria-label', gpsCenter.title)
+gpsCenter.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>'
+L.DomEvent.disableClickPropagation(gpsCenter)
+const locationControl = new L.Control({position:'bottomright'})
+locationControl.onAdd = () => gpsCenter
+locationControl.addTo(map)
+function centerGPS() {
+  const pos = ll(latest)
+  map.setView(pos, 18, {animate:false})
+  if (dim === '3d') Ahau3D.enter({center:pos,zoom:17})
+}
+gpsCenter.onclick = () => {
+  if (latest) centerGPS()
+  else if (watch === null) locate()
+}
+function useGPSStart() {
+  useCurrent = false
+  if (pending) cancelPick()
+  setEnd('from', latest)
+  if (findPlace('to')) return plan()
+  resetRoute('')
+  $('summary').className = ''
+  $('summary').textContent = '已将我的位置设为起点，请选择终点。'
+  centerGPS()
+}
 function geoMessage(msg) {
   $('geoInfo').hidden = false
   $('geoInfo').textContent = msg
 }
 function stopGPS() {
+  gpsCenter.classList.remove('tracking')
   window.nav75?.stopped()
   if (watch !== null) navigator.geolocation.clearWatch(watch)
   watch = null
@@ -6021,8 +6060,9 @@ function locate() {
   locating = true
   updateLocateLabel()
   geoMessage('正在请求浏览器定位权限…')
-  watch = navigator.geolocation.watchPosition(({ coords }) => {
-    if (watch === null) return
+  const watchId = watch = navigator.geolocation.watchPosition(({ coords }) => {
+    if (watch !== watchId) return
+    gpsCenter.classList.add('tracking')
     const pos = [coords.latitude, coords.longitude]
     gpsLayer.clearLayers()
     if (!BOUNDS.contains(pos)) {
@@ -6035,19 +6075,20 @@ function locate() {
     L.circleMarker(pos, { radius: 8, color: 'white', fillColor: '#2568d4', fillOpacity: 1, weight: 3, interactive: false }).addTo(gpsLayer)
     geoMessage('蓝点随设备位置更新 · 精度约 ' + fmt(coords.accuracy) + '。路线按规划时的位置计算。')
     if(window.nav75?.tick(latest)){first=false;return}
-    if (useCurrent) { useCurrent = false; assign('from', latest) }
+    if (useCurrent) useGPSStart()
     else if (first) {map.setView(pos, 17);if(dim==='3d')Ahau3D.enter({center:pos,zoom:16})}
     sync3D()
     first = false
     
   }, (err) => {
+    if (watch !== watchId) return
     stopGPS()
     geoMessage(err.code === 1 ? '未获得定位权限，可在地图上手选起点。' : '暂时无法定位，请重试或手选起点。')
   }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 })
 }
 $('locate').onclick = () => { if (watch !== null) stopGPS(); else locate() }
 $('useGPS').onclick = () => {
-  if (latest) assign('from', latest)
+  if (latest) useGPSStart()
   else { useCurrent = true; if (watch === null) locate() }
 }
 window.addEventListener('pagehide', stopGPS)
