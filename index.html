@@ -5511,6 +5511,7 @@ function choose(p, focus) {
   if(p.west==='back'){
     btn('actions','查看西苑正门',()=>choose(data.pts.find(q=>q.west==='front'),true),true)
   }else{
+    btn('actions', '导航到这里', () => window.nav75.start(p), true)
     btn('actions', '去这里', () => assign('to', p),true)
     btn('actions', '从这里出发', () => assign('from', p))
   }
@@ -5606,6 +5607,7 @@ function showBuildCard(b, opts) {
     name: b.name || '未命名建筑', cat: '自定义', lat: b.center[0], lng: b.center[1],
     source: '建筑轮廓中心 · OSM', estimated: false,
   }
+  if(fakePlace && fakePlace.west!=='back') btn('bcActions', '导航到这里', () => window.nav75.start(fakePlace), true)
   btn('bcActions', '去这里 · 规划路线', () => {
     assign('to', fakePlace)
     document.querySelector('aside').scrollTop = 0
@@ -6032,6 +6034,26 @@ function useGPSStart() {
   $('summary').textContent = '已将我的位置设为起点，请选择终点。'
   centerGPS()
 }
+let noticeTimer
+function navNotice(message) {
+  let box = $('navNotice')
+  if (!box) {
+    box = document.createElement('div')
+    box.id = 'navNotice'
+    box.setAttribute('role','alert')
+    box.style.cssText = 'position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;background:#123f36;color:white;padding:12px 16px;z-index:10000;border-radius:12px;box-shadow:0 4px 16px #0003;font-size:15px;pointer-events:none'
+    document.body.append(box)
+  }
+  clearTimeout(noticeTimer)
+  box.hidden = false
+  box.textContent = message
+  noticeTimer = setTimeout(()=>{box.hidden=true},4500)
+}
+function gpsFailure(message) {
+  stopGPS()
+  geoMessage(message)
+  navNotice(message)
+}
 function geoMessage(msg) {
   $('geoInfo').hidden = false
   $('geoInfo').textContent = msg
@@ -6066,8 +6088,7 @@ function locate() {
     const pos = [coords.latitude, coords.longitude]
     gpsLayer.clearLayers()
     if (!BOUNDS.contains(pos)) {
-      stopGPS()
-      geoMessage('当前位置在校园地图范围外，已停止定位。请手选起点。')
+      gpsFailure('定位结果在校园范围外，无法实时导航。可手选起点规划路线。')
       return
     }
     latest = { accuracy:coords.accuracy, lat: pos[0], lng: pos[1], name: '我的位置', source: '设备定位' }
@@ -6082,8 +6103,7 @@ function locate() {
     
   }, (err) => {
     if (watch !== watchId) return
-    stopGPS()
-    geoMessage(err.code === 1 ? '未获得定位权限，可在地图上手选起点。' : '暂时无法定位，请重试或手选起点。')
+    gpsFailure(err.code === 1 ? '定位权限被拒绝，请在浏览器的网站设置中允许位置访问后重试。' : '暂时无法定位，请检查系统定位开关，或到室外重试。')
   }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 })
 }
 $('locate').onclick = () => { if (watch !== null) stopGPS(); else locate() }
@@ -6274,6 +6294,7 @@ function openSharedPlace(){
 window.addEventListener('hashchange',openSharedPlace)
 openSharedPlace()
 
+</script><script>
 // 步行分析与设备导航共用 walkingRouter 的道路和距离单位。
 ;(()=>{
 const layer=L.layerGroup().addTo(map)
@@ -6297,7 +6318,9 @@ function speak(msg,key){
  spoken=key;speechSynthesis.cancel()
  const u=new SpeechSynthesisUtterance(msg);u.lang='zh-CN';speechSynthesis.speak(u)
 }
+let permissionTimer
 function stopped(){
+ clearTimeout(permissionTimer)
  if(!active)return
  connected=false;active=waiting=false;miss=0;spoken='';lastFix=null
  if(voice)window.speechSynthesis?.cancel()
@@ -6383,6 +6406,7 @@ function track(p){
 }
 function tick(p){
  if(!active)return false
+ clearTimeout(permissionTimer)
  lastFix=p
  const info=$('remain75'),title=$('turn75')
  const accuracy=Math.ceil(p.accuracy)
@@ -6422,19 +6446,39 @@ $('live75').onclick=()=>{if(lastRoute)startNavigation(lastRoute.b)}
 $('directNav').onclick=()=>{
  if(pending)cancelPick()
  const destination=findPlace('to')
- if(!destination){resetRoute('请先输入或点选明确的终点。');$('to').focus();return}
+ if(!destination){
+  const message=$('to').value.trim()?'找不到唯一的终点，请从列表中选一个地点。':'请先选择终点，再开始导航。'
+  resetRoute(message);mobile(55);$('to').focus();navNotice(message);return
+ }
  setEnd('to',destination)
  startNavigation(destination)
 }
 function startNavigation(destination){
- setDim('2d');target=destination;active=waiting=true;useCurrent=false
+ if(mode!=='walk')switchTo('walk')
+ hideBuildCard();map.closePopup();clearRange()
+ if(pending)cancelPick()
+ setDim('2d')
+ if(destination.west==='back'){navNotice('西苑后门不通，请选择西苑正门。');return}
+ target=edge(destination)
+ if(lastRoute && (lastRoute.b.name!==target.name || distance(ll(lastRoute.b),ll(target))>1))resetRoute('')
+ setEnd('to',target)
+ active=waiting=true;useCurrent=false
+ if($('navNotice'))$('navNotice').hidden=true
  $('dim3d').disabled=true;$('dim3d').title='结束导航后可查看三维地图'
  $('guide75').hidden=false;$('actions75').hidden=true;$('walk').classList.add('guiding75')
  $('turn75').textContent='正在获取当前位置…';$('remain75').textContent='将从设备实际位置重新规划到'+target.name+'的路线。'
- mobile(35)
- if(!window.isSecureContext||!navigator.geolocation){stopped();geoMessage('请通过 HTTPS 打开地图并允许定位。');return}
- if(watch===null)locate()
- else if(latest)tick(latest)
+ mobile(46)
+ $('guide75').setAttribute('role','status')
+ if(!window.isSecureContext||!navigator.geolocation){gpsFailure('当前环境不支持定位，请在系统浏览器中用 HTTPS 打开地图。');return}
+ permissionTimer=setTimeout(()=>{
+  if(active && waiting){
+   $('turn75').textContent='尚未收到设备位置'
+   $('remain75').textContent='请允许定位。如果没有权限弹窗，请用系统浏览器打开地图并检查位置权限。'
+  }
+ },6000)
+ if(watch===null){
+  try { locate() } catch(error){console.error(error);gpsFailure('无法请求位置，请在系统浏览器中打开地图并允许定位。')}
+ }else if(latest)tick(latest)
 }
 $('stop75').onclick=()=>{stop();if(lastRoute)paintRoute()}
 $('voice75').onclick=()=>{
@@ -6442,7 +6486,7 @@ $('voice75').onclick=()=>{
  voice=!voice;spoken='';$('voice75').textContent=voice?'关闭语音':'开启语音'
  if(voice)speak($('turn75').textContent,'enabled');else speechSynthesis.cancel()
 }
-window.nav75={clear,stopped,tick,speed(){if(origin){analyze();return true}return active}}
+window.nav75={start:startNavigation,clear,stopped,tick,speed(){if(origin){analyze();return true}return active}}
 })()
 
 </script></body></html>
